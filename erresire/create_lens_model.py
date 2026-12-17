@@ -1,10 +1,5 @@
 import numpy as np
-from astropy.io import ascii
-import lenstronomy.Util.param_util as param_util
-from .CustomLensModel import create_custom_angular_deflection
-from time import time
-from astropy import units as u
-from astropy.constants import G, c
+from lenstronomy.Cosmo import nfw_param
 
 
 class CreateLensModel:
@@ -14,7 +9,7 @@ class CreateLensModel:
         """
 
     @staticmethod
-    def nfw_ellipse_create_kwargs(LC, properties, x, y):
+    def nfw_ellipse_create_kwargs(LC, properties, x, y, lens_geo_params, cosmo=None):
         """
         Create all necessary arguments needed as input for lenstronomy halos
         Need Rs and alpha Rs in arcsecs!
@@ -27,33 +22,17 @@ class CreateLensModel:
             list: list containing dictionary of args to be used as input for lenstronomy
         """
 
-        # get keys
-        keys = properties.keys()
+        normalization = properties['rho'].values[0]*1e9
+        rs = properties['rs'].values[0]*1e-3
+        c = nfw_param.NFWParam(cosmo=cosmo).c_rho0(
+            normalization, lens_geo_params['z_lens'])
+        m200 = nfw_param.NFWParam(cosmo=cosmo).M200(rs, normalization, c)
 
-        if np.logical_and('Rs_angle' in keys, 'alpha_Rs' in keys):
-            Rs_angle = properties['Rs_angle'].values[0]
-            alpha_Rs = properties['alpha_Rs'].values[0]
-
-        else:
-            # calculate scale radius and deflection angle at scale radius in arcsecs
-            c = properties['c'].values[0]
-            m200 = properties['halo_mass'].values[0]
-
-            Rs_angle, alpha_Rs = LC.nfw_physical2angle(M=m200, c=c)
+        Rs_angle, alpha_Rs = LC.nfw_physical2angle(M=m200, c=c)
 
         # ellipticity parameters used by lenstronomy for elliptical NFW
-        if np.logical_and('e1' in keys, 'e2' in keys):
-            e1 = properties['e1'].values[0]
-            e2 = properties['e2'].values[0]
-
-        # if e1 and e2 are not known, calculate using position angle and axis ratio
-        else:
-            # axis ratio
-            q = properties['q'].values[0]
-            # major axis direction from E to N, set 0 for just rotating about one axis (z-axis)
-            # phi is in radians
-            phi = properties['position_angle'].values[0]
-            e1, e2 = param_util.phi_q2_ellipticity(phi=phi, q=q)
+        e1 = properties['e1'].values[0]
+        e2 = properties['e2'].values[0]
 
         # create kwargs
         halo_kwargs = {
@@ -73,6 +52,7 @@ class CreateLensModel:
         LC,
         x=0.0,
         y=0.0,
+        cosmo=None
     ):
         """
         Create kwarg dictionary for lenstronomy lensmodel
@@ -87,17 +67,17 @@ class CreateLensModel:
             dict: kwargs for lenstronomy lensmodel
         """
 
-        # R_sersic_ang = LC.phys2arcsec_lens(
-        #    properties['sphere_half_light_radius'].values[0])  # Mpc to arcsec at z_lens
         R_sersic_ang = properties['sphere_half_light_radius_arcsec'].values[0]
 
         k_eff = LC.sersic_m_star2k_eff(
             m_star=properties['sphere_mass_stellar'].values[0], R_sersic=R_sersic_ang, n_sersic=properties['sphere_sersic_index'].values[0]
         )
-
-        e1, e2 = param_util.phi_q2_ellipticity(
-            phi=properties['position_angle'].values[0],
-            q=properties['sphere_axis_ratio'].values[0])
+        position_angle = properties['position_angle'].values[0]
+        q = properties['sphere_axis_ratio'].values[0]
+        e_mag = (1 - q**2) / (1 + q**2)
+        # Assemble (e1, e2)
+        e1 = e_mag * np.cos(2 * position_angle)
+        e2 = e_mag * np.sin(2 * position_angle)
 
         kwargs = {
             "k_eff": k_eff,
@@ -117,6 +97,7 @@ class CreateLensModel:
         LC,
         x=0.0,
         y=0.0,
+        cosmo=None
     ):
         """
         Create kwarg dictionary for lenstronomy lensmodel
@@ -131,18 +112,18 @@ class CreateLensModel:
             dict: kwargs for lenstronomy lensmodel
         """
 
-        # R_sersic_ang = LC.phys2arcsec_lens(
-        #    properties['disk_half_light_radius'].values[0])  # Mpc to arcsec at z_lens
         R_sersic_ang = properties['disk_half_light_radius_arcsec'].values[0]
 
         k_eff = LC.sersic_m_star2k_eff(
             m_star=properties['disk_mass_stellar'].values[0],
             R_sersic=R_sersic_ang, n_sersic=properties['disk_sersic_index'].values[0]
         )
-
-        e1, e2 = param_util.phi_q2_ellipticity(
-            phi=properties['position_angle'].values[0],
-            q=properties['disk_axis_ratio'].values[0])
+        position_angle = properties['position_angle'].values[0]
+        q = properties['disk_axis_ratio'].values[0]
+        e_mag = (1 - q**2) / (1 + q**2)
+        # Assemble (e1, e2)
+        e1 = e_mag * np.cos(2 * position_angle)
+        e2 = e_mag * np.sin(2 * position_angle)
 
         kwargs = {
             "k_eff": k_eff,
@@ -155,35 +136,3 @@ class CreateLensModel:
         }
 
         return kwargs
-
-    @staticmethod
-    def create_custom_deflections(LC, alphas, bin_width, ks=3, s=0.2):
-        """
-        Return custom deflection class using pre-tabulated deflections for halo.
-        Need to normalize by critical surface density and convert bin width to arcsecs.
-
-        Args:
-            LC (object): lenstronomy LensCosmo
-            tensor (array): 4D tensor for calculating deflections
-            alphas (array): Dimensionless 2d projected density of lens
-            bin_width (float): Width between kappa bins in Mpc
-            ks (int, optional): _description_. Defaults to 3.
-            s (int, optional): _description_. Defaults to 0.2 . 
-
-        Returns:
-            cc (class instance): custom angular deflections class
-        """
-
-        e_crit = (LC.ds/LC.dds) * \
-            (((c**2 / (4*np.pi*G))) / (LC.dd*u.Mpc)).to('Msun/kpc^2')
-        # convert bin_width to arcsec
-        bin_width = LC.phys2arcsec_lens(bin_width*1e-3)
-
-        alpha_x = alphas[0]*bin_width/(LC.dd*1e3*(4.84e-6)*e_crit.value)
-        alpha_y = alphas[1]*bin_width/(LC.dd*1e3*(4.84e-6)*e_crit.value)
-
-        Nbin = len(alpha_x)
-        cc = create_custom_angular_deflection(
-            alpha_x, alpha_y, Nbin, bin_width, ks, s)
-
-        return cc
