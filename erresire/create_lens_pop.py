@@ -1,11 +1,11 @@
 import numpy as np
 import pandas as pd
 
+from . import lens_model_distributions as LensModelDistributions
+from . import lens_model_extra_methods as LensModelExtraMethods
+from .create_lens_model import CreateLensModel
 from lenstronomy.LensModel.lens_model import LensModel
 
-import LensModelDistributions
-import LensModelExtraMethods
-from CreateLensModel import CreateLensModel
 from lenstronomy.Cosmo.lens_cosmo import LensCosmo
 
 from lenstronomy.LensModel.lens_model_extensions import LensModelExtensions

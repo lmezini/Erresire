@@ -1,7 +1,7 @@
 import numpy as np
-from CreateLensModel import CreateLensModel
 from shapely.geometry import Polygon
 import warnings
+from .create_lens_model import CreateLensModel
 
 
 def get_caustic_area(ra, dec):
